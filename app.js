@@ -8,7 +8,7 @@ const ICON = {
 };
 const TYPE_LABEL = {castle: '城', museum: '資料館', site: '史跡'};
 const STATUS_LABEL = {none: '未訪問', want: '行きたい', done: '訪問済み'};
-const PREFS = {'関東': ['茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県'], '中部': ['山梨県','静岡県','愛知県','岐阜県'], '北信越': ['新潟県','富山県','石川県','福井県','長野県']};
+const PREFS = {'北海道': ['北海道'], '関東': ['茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県'], '中部': ['山梨県','静岡県','愛知県','岐阜県'], '北信越': ['新潟県','富山県','石川県','福井県','長野県']};
 const regionOf = p => Object.keys(PREFS).find(r => PREFS[r].includes(p)) || 'その他';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -115,7 +115,8 @@ $('#chips').addEventListener('click', e => {
 
 // ===== シート =====
 const sheet = $('#sheet'), body = $('#sheetBody');
-function openSheet(html) { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; body.innerHTML = html; sheet.hidden = false; sheet.scrollTop = 0; }
+function freeUrls() { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; }
+function openSheet(html) { body.innerHTML = html; sheet.hidden = false; sheet.scrollTop = 0; }
 function closeSheet() { sheet.hidden = true; }
 $('#sheetClose').onclick = closeSheet;
 map.on('click', e => { if (addMode) startAdd(e.latlng); else closeSheet(); });
@@ -132,10 +133,14 @@ let cur = null;
 async function openDetail(id) {
   const s = spots().find(x => x.id === id); if (!s) return; cur = id;
   const r = s.rec, ph = await photosOf(id);
+  freeUrls();
   const walkTxt = (s.walk === null || s.walk === undefined || s.walk === '') ? '駅から遠い（車・バス向き）' : `徒歩 約${Number(s.walk)}分`;
   const photoHtml = ph.map(p => { const u = URL.createObjectURL(p.blob); urls.push(u); return `<div class="ph"><img src="${u}" alt="${esc(s.name)}の写真"><button class="del" data-pid="${esc(p.pid)}" aria-label="写真を削除">×</button></div>`; }).join('');
+  const hero = ph.length ? `<div class="hero"><img src="${urls[0]}" alt="${esc(s.name)}（自分の写真）"></div>` : '';
   openSheet(`
     <div class="hd">${pinHtml(s)}<div><h2>${esc(s.name)}</h2><p>${esc(s.pref)} ・ ${esc(TYPE_LABEL[s.type] || '城')}${s.series ? ' ・ ' + esc(s.series) : ''}</p></div></div>
+    ${hero}<div class="wiki" id="wiki" hidden></div>
+    ${s.desc ? `<p class="desc">${esc(s.desc)}</p><p class="note">概要は目安です。</p>` : ''}
     <div class="tags">${accessTags(s)}</div>
     <div class="seg" id="seg">${['none','want','done'].map(k => `<button data-s="${k}" class="${s.status === k ? 'on' : ''}">${STATUS_LABEL[k]}</button>`).join('')}</div>
     <dl><dt>最寄駅</dt><dd>${esc(s.station || '未登録')}</dd><dt>駅から</dt><dd>${esc(walkTxt)}</dd><dt>駐車場</dt><dd>${esc(s.parking)}</dd>
@@ -155,6 +160,7 @@ async function openDetail(id) {
       <p class="note">徒歩${WALK_OK}分以内なら「電車でOK」、それより遠ければ「車がおすすめ」と表示します。</p>
       <div class="btns"><button class="btn" id="saveAcc">アクセス情報を保存</button>${id.startsWith('c_') ? '<button class="btn ghost" id="delSpot">このスポットを削除</button>' : ''}</div>
     </details>`);
+  loadWiki(s, ph.length > 0);
   let rating = r.rating || 0;
   $('#seg').onclick = async e => { const b = e.target.closest('button'); if (!b) return; await saveRec({status: b.dataset.s, date: b.dataset.s === 'done' && !$('#vDate').value ? today() : $('#vDate').value}); openDetail(id); };
   $('#stars').onclick = e => { const b = e.target.closest('button'); if (!b) return; rating = +b.dataset.n === rating ? 0 : +b.dataset.n; document.querySelectorAll('#stars button').forEach(x => x.classList.toggle('on', +x.dataset.n <= rating)); };
@@ -165,11 +171,31 @@ async function openDetail(id) {
   $('#saveAcc').onclick = async () => { const w = $('#aWalk').value.trim(); await saveRec({station: $('#aSt').value.trim(), walk: w === '' ? null : Number(w), parking: $('#aPark').value, verified: $('#aVer').checked}); openDetail(id); hintFlash('アクセス情報を保存しました'); };
   const ds = $('#delSpot'); if (ds) ds.onclick = async () => { if (!confirm('このスポットと記録を削除しますか？')) return; await del('custom', id); await del('rec', id); custom = custom.filter(c => c.id !== id); recs.delete(id); closeSheet(); draw(); };
 }
+const wikiCache = new Map();
+async function loadWiki(s, hasOwn) {
+  if (s.id.startsWith('c_')) return;
+  try {
+    const title = (s.wiki || s.name).replace(/ /g, '_');
+    let j = wikiCache.get(title);
+    if (!j) {
+      const r = await fetch('https://ja.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title));
+      if (!r.ok) return;
+      j = await r.json(); wikiCache.set(title, j);
+    }
+    if (j.type === 'disambiguation' || cur !== s.id) return;
+    const el = $('#wiki'); if (!el) return;
+    const link = j.content_urls && j.content_urls.mobile ? j.content_urls.mobile.page : '';
+    const src = j.thumbnail ? j.thumbnail.source.replace(/\/\d+px-/, '/640px-') : '';
+    const img = !hasOwn && src ? `<img src="${esc(src)}" alt="${esc(s.name)}（Wikipediaの写真）" onerror="this.remove()">` : '';
+    el.innerHTML = img + `<p class="note">${img ? '写真・' : ''}出典：Wikipedia${link ? ` ・ <a href="${esc(link)}" target="_blank" rel="noopener">記事を見る</a>` : ''}</p>`;
+    el.hidden = false;
+  } catch (err) { /* 圏外などでは表示しない */ }
+}
 async function saveRec(patch) {
   const r = {...(recs.get(cur) || {}), ...patch, id: cur, updated: Date.now()};
   recs.set(cur, r); await put('rec', r); draw();
 }
-function hintFlash(t) { hint(t); setTimeout(() => hint(''), 1800); }
+function hintFlash(t) { hint(t); setTimeout(() => hint(''), 2500); }
 
 // ===== 写真（保存時に縮小） =====
 $('#photoInput').addEventListener('change', async e => {
@@ -195,14 +221,17 @@ function shrink(file, max, q) {
 }
 
 // ===== 現在地と近くのスポット =====
+// 1回目：現在地へ移動 ／ 現在地を表示中にもう一度：近くのスポット一覧
 $('#btnLocate').onclick = () => {
+  if (me && map.getZoom() >= 10 && map.getCenter().distanceTo([me.lat, me.lng]) < 2000) { showList(true); return; }
   if (!navigator.geolocation) { hintFlash('この端末では現在地を使えません'); return; }
   hint('現在地を取得しています…');
   navigator.geolocation.getCurrentPosition(p => {
-    hint(''); me = {lat: p.coords.latitude, lng: p.coords.longitude};
+    me = {lat: p.coords.latitude, lng: p.coords.longitude};
     if (meMarker) meMarker.remove();
     meMarker = L.marker([me.lat, me.lng], {icon: L.divIcon({className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9]}), interactive: false}).addTo(map);
-    map.setView([me.lat, me.lng], 10); showList(true);
+    closeSheet(); map.setView([me.lat, me.lng], 12);
+    hintFlash('もう一度押すと、近くのスポットを一覧で表示します');
   }, () => hintFlash('現在地を取得できませんでした（位置情報の許可を確認してください）'), {enableHighAccuracy: true, timeout: 15000});
 };
 function showList(near) {

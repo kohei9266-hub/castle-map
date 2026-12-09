@@ -46,6 +46,9 @@ h1{font:700 20px/1.2 "Zen Old Mincho",serif;margin:0;letter-spacing:.05em}
 .hd{display:flex;gap:12px;align-items:center;margin:4px 40px 10px 0}
 .hd h2{font:700 22px/1.2 "Zen Old Mincho",serif;margin:0}
 .hd p{margin:2px 0 0;color:var(--sub);font-size:13px}
+.hero img,.wiki img{width:100%;max-height:220px;object-fit:cover;border-radius:10px;display:block;background:#efe8da}
+.hero{margin:0 0 10px}.wiki{margin:0 0 6px}.wiki .note{margin:4px 0 0}.wiki a{color:var(--shu)}
+.desc{margin:6px 0 2px;font-size:15px;line-height:1.7}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
 .tag{font-size:12px;padding:4px 10px;border-radius:999px;background:#efe8da;color:var(--sub)}
 .tag.ok{background:#dcebe2;color:var(--ok)}
