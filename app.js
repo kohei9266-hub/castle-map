@@ -22,12 +22,15 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 let dbp = null;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('castlemap', 1);
-    r.onupgradeneeded = () => {
+    const r = indexedDB.open('castlemap', 2);
+    r.onupgradeneeded = e => {
       const d = r.result;
-      d.createObjectStore('rec', {keyPath: 'id'});
-      d.createObjectStore('custom', {keyPath: 'id'});
-      d.createObjectStore('photo', {keyPath: 'pid'}).createIndex('spot', 'spot');
+      if (e.oldVersion < 1) {
+        d.createObjectStore('rec', {keyPath: 'id'});
+        d.createObjectStore('custom', {keyPath: 'id'});
+        d.createObjectStore('photo', {keyPath: 'pid'}).createIndex('spot', 'spot');
+      }
+      if (e.oldVersion < 2) d.createObjectStore('outbox', {keyPath: 'k'});
     };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
@@ -42,8 +45,20 @@ async function tx(store, mode, fn) {
   });
 }
 const getAll = s => tx(s, 'readonly', st => st.getAll());
-const put = (s, v) => tx(s, 'readwrite', st => st.put(v));
-const del = (s, k) => tx(s, 'readwrite', st => st.delete(k));
+const rawPut = (s, v) => tx(s, 'readwrite', st => st.put(v));
+const rawDel = (s, k) => tx(s, 'readwrite', st => st.delete(k));
+// 書き込むたびに「未送信」に積み、あとでスプレッドシートへ送る
+async function enqueue(store, op, id) {
+  if (store === 'outbox') return;
+  await rawPut('outbox', {k: store + '|' + id, store, op, id, at: Date.now()});
+  syncSoon();
+}
+async function put(s, v) {
+  if (s === 'custom' && !v.updated) v.updated = Date.now();
+  await rawPut(s, v);
+  await enqueue(s, 'put', s === 'photo' ? v.pid : v.id);
+}
+async function del(s, k) { await rawDel(s, k); await enqueue(s, 'delete', k); }
 const photosOf = id => tx('photo', 'readonly', st => st.index('spot').getAll(id));
 
 // ===== 状態 =====
@@ -304,12 +319,29 @@ $('#btnMenu').onclick = () => {
   <div class="stat">${stat}</div><p class="note">行きたい：${all.filter(s => s.status === 'want').length}件 ・ 御城印：${all.filter(s => s.rec.goshuin).length}件</p>
   <div class="sec">スポットを追加</div><p class="note">資料館や史跡など、地図にないスポットを追加できます。</p>
   <div class="btns"><button class="btn" id="mAdd">地図で場所を選んで追加</button></div>
+  <div class="sec">記録の保存先（Googleスプレッドシート）</div>
+  <p class="note" id="syncState"></p>
+  <label class="f" for="apiUrl">保存先のURL（Apps Scriptのウェブアプリ）</label><input class="in" id="apiUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc((apiCfg() || {}).url || '')}">
+  <label class="f" for="apiKey">合言葉</label><input class="in" id="apiKey" type="password" autocomplete="off" value="${esc((apiCfg() || {}).key || '')}">
+  <p class="note" id="apiErr" style="color:var(--shu)" hidden></p>
+  <div class="btns"><button class="btn" id="apiSave">保存して接続</button><button class="btn ghost" id="apiSync">今すぐ同期</button></div>
   <div class="sec">バックアップ</div><p class="note">記録と写真はこのスマホの中に保存されています。機種変更に備えて、ときどき書き出してください。</p>
   <div class="btns"><button class="btn" id="mExport">バックアップを書き出す</button><button class="btn ghost" id="mImport">バックアップを読み込む</button></div>
   <div class="sec">データについて</div><p class="note">初期データは日本100名城・続日本100名城（関東・中部・北信越）です。位置や最寄駅・徒歩分数は目安で、すべて「未確認」から始まります。訪問前に公式サイトで確かめてください。地図：国土地理院。</p>`);
   $('#mAdd').onclick = () => { closeSheet(); addMode = true; hint('地図をタップして場所を選んでください'); };
   $('#mExport').onclick = exportData;
   $('#mImport').onclick = () => $('#importInput').click();
+  const showState = async () => { const n = (await getAll('outbox')).length; $('#syncState').textContent = !apiCfg() ? '未設定です。設定すると、記録と写真がスプレッドシートに保存され、履歴を消しても残ります。' : `接続済み ・ 未送信 ${n}件${lastSync ? ' ・ 最終同期 ' + lastSync.toLocaleTimeString('ja-JP', {hour: '2-digit', minute: '2-digit'}) : ''}${syncErr ? ' ・ エラー：' + syncErr : ''}`; };
+  showState();
+  $('#apiSave').onclick = async () => {
+    const url = $('#apiUrl').value.trim(), key = $('#apiKey').value.trim(), er = $('#apiErr');
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)) { er.textContent = 'URLは https://script.google.com/macros/s/…/exec の形で入力してください'; er.hidden = false; return; }
+    if (!key) { er.textContent = '合言葉を入力してください'; er.hidden = false; return; }
+    er.hidden = true; hint('接続しています…');
+    try { await connect(url, key); } catch (e) { hint(''); er.textContent = '接続できませんでした：' + (e.message || e); er.hidden = false; }
+    showState();
+  };
+  $('#apiSync').onclick = async () => { await sync(true); showState(); };
 };
 function startAdd(ll) {
   addMode = false; hint('');
@@ -394,6 +426,64 @@ $('#btnLegend').onclick = () => openSheet((oldMode === 'meiji' ? `<div class="hd
   <dl><dt>家紋</dt><dd>大名の上屋敷（当主が住む屋敷）</dd><dt>■</dt><dd>中屋敷</dd><dt>●</dt><dd>下屋敷（別邸など）</dd><dt>名前の向き</dt><dd>門のある側を頭にして書かれている</dd></dl>
   <p class="note">屋敷の記号は一般的な読み方で、資料では確認できていません。実物の凡例は「高精細で見る」から確かめられます。</p>`) + `<div class="sec">出典</div><p class="note">${esc(oldNote)}</p>`);
 
+// ===== スプレッドシートとの同期 =====
+const API_KEY = 'cm_api';
+const apiCfg = () => { try { return JSON.parse(localStorage.getItem(API_KEY) || 'null'); } catch (e) { return null; } };
+let syncing = false, syncTimer = null, lastSync = null, syncErr = '';
+function syncSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(), 2000); }
+async function call(body) {
+  const c = apiCfg(); if (!c) throw new Error('未設定');
+  const r = await fetch(c.url, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({...body, key: c.key})});
+  const j = await r.json();
+  if (j.error) throw new Error(j.error === 'unauthorized' ? '合言葉が違います' : j.error);
+  return j;
+}
+const blobToUrl = b => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+async function sync(manual) {
+  if (syncing || !apiCfg() || !navigator.onLine) return;
+  syncing = true; syncErr = '';
+  try {
+    // 1) 未送信を送る
+    const box = (await getAll('outbox')).sort((a, b) => a.at - b.at);
+    const writes = [];
+    for (const o of box.filter(o => o.store === 'rec' || o.store === 'custom')) {
+      const data = o.op === 'put' ? await tx(o.store, 'readonly', st => st.get(o.id)) : null;
+      writes.push({store: o.store, op: data ? 'put' : 'delete', id: o.id, data});
+    }
+    if (writes.length) await call({op: 'push', writes});
+    for (const o of box.filter(o => o.store === 'rec' || o.store === 'custom')) await rawDel('outbox', o.k);
+    for (const o of box.filter(o => o.store === 'photo')) {
+      if (o.op === 'put') { const p = await tx('photo', 'readonly', st => st.get(o.id)); if (p) await call({op: 'photoPut', pid: p.pid, spot: p.spot, ts: p.ts, data: await blobToUrl(p.blob)}); }
+      else await call({op: 'photoDel', pid: o.id});
+      await rawDel('outbox', o.k);
+    }
+    // 2) スプレッドシートの内容を取り込む（新しい方を残す）
+    const j = await call({op: 'pull'});
+    const left = new Set((await getAll('outbox')).map(o => o.k));
+    for (const r of j.rec || []) { const l = recs.get(r.id); if (!left.has('rec|' + r.id) && (!l || (r.updated || 0) > (l.updated || 0))) { recs.set(r.id, r); await rawPut('rec', r); } }
+    for (const c of j.custom || []) { const i = custom.findIndex(x => x.id === c.id); if (!left.has('custom|' + c.id) && (i < 0 || (c.updated || 0) > (custom[i].updated || 0))) { if (i < 0) custom.push(c); else custom[i] = c; await rawPut('custom', c); } }
+    const have = new Set((await getAll('photo')).map(p => p.pid));
+    for (const p of (j.photos || []).filter(p => !have.has(p.pid))) {
+      const g = await call({op: 'photoGet', pid: p.pid});
+      if (g.data) await rawPut('photo', {pid: p.pid, spot: p.spot, ts: p.ts, blob: await (await fetch(g.data)).blob()});
+    }
+    lastSync = new Date(); draw();
+    if (manual) hintFlash('同期しました');
+  } catch (e) { syncErr = String(e.message || e); if (manual) hintFlash('同期できませんでした：' + syncErr); }
+  finally { syncing = false; }
+}
+async function connect(url, key) {
+  localStorage.setItem(API_KEY, JSON.stringify({url, key}));
+  await call({op: 'ping'});
+  // 今スマホにある記録・写真をすべて送る（引っ越し）
+  for (const r of await getAll('rec')) await rawPut('outbox', {k: 'rec|' + r.id, store: 'rec', op: 'put', id: r.id, at: Date.now()});
+  for (const c of await getAll('custom')) await rawPut('outbox', {k: 'custom|' + c.id, store: 'custom', op: 'put', id: c.id, at: Date.now()});
+  for (const p of await getAll('photo')) await rawPut('outbox', {k: 'photo|' + p.pid, store: 'photo', op: 'put', id: p.pid, at: Date.now()});
+  await sync(true);
+}
+addEventListener('online', () => sync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+
 // ===== 起動 =====
 (async () => {
   try {
@@ -401,5 +491,6 @@ $('#btnLegend').onclick = () => openSheet((oldMode === 'meiji' ? `<div class="hd
     custom = await getAll('custom');
   } catch (err) { hintFlash('記録を読み込めませんでした'); }
   draw();
+  sync();
 })();
 }
