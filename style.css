@@ -1,0 +1,92 @@
+/*
+VOICE: 落ち着いた旅の手帳。和紙と墨と朱。
+IDEA: 御城印帳。訪問すると朱の印が押される。
+PICTURE: 全画面の地図と、形で種類・色で状態がわかるマーク。
+COLOUR and TYPE: 和紙 #f6f1e7 / 墨 #1d1b19 / 朱 #c8361b / 金茶 #b8862b。見出しは Zen Old Mincho、本文は Zen Kaku Gothic New。
+LAYOUT: 地図が主役。上に帯、右下にボタン、詳細は下から出るシート。
+*/
+:root{color-scheme:light;--paper:#f6f1e7;--ink:#1d1b19;--sub:#6b6359;--line:#d9cfbd;--shu:#c8361b;--gold:#b8862b;--gray:#8c857b;--ok:#2f6b4f;--card:#fffdf8}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;color:var(--ink);background:var(--paper);overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+.top{position:fixed;top:0;left:0;right:0;z-index:500;background:var(--ink);color:var(--paper);padding:calc(env(safe-area-inset-top) + 8px) 12px 8px}
+.brand{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+h1{font:700 20px/1.2 "Zen Old Mincho",serif;margin:0;letter-spacing:.05em}
+.prog{font-size:13px;color:#e8dcc4;white-space:nowrap}
+.prog b{color:#ff9a7f;font-size:15px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;border:1px solid #5a534a;background:transparent;color:#e8dcc4;border-radius:999px;padding:5px 12px;font-size:13px;min-height:32px}
+.chips button.on{background:var(--paper);color:var(--ink);border-color:var(--paper)}
+.chips .sep{flex:none;width:1px;background:#5a534a;margin:4px 2px}
+#map{position:fixed;inset:0;top:var(--topH,98px)}
+.leaflet-container{background:#e9e3d6;font:inherit}
+.fabs{position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:600;display:flex;flex-direction:column;gap:10px}
+.fab{width:50px;height:50px;border-radius:50%;border:0;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center}
+.fab svg{width:24px;height:24px;fill:none;stroke:var(--ink);stroke-width:1.8;stroke-linecap:round}
+.fab:focus-visible,.chips button:focus-visible,.btn:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.hint{position:fixed;left:50%;transform:translateX(-50%);top:calc(var(--topH,98px) + 10px);z-index:650;background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:999px;font-size:13px;max-width:92vw}
+/* マーク */
+.pin{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid var(--gray);background:var(--card);color:var(--gray);position:relative;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.pin svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.pin.want{border-color:var(--gold);background:#fbefd5;color:#7a5617}
+.pin.done{border-color:var(--shu);background:var(--shu);color:#fff}
+.pin .b{position:absolute;right:-5px;top:-5px;width:16px;height:16px;border-radius:50%;background:#fff;font-size:11px;line-height:16px;text-align:center;font-weight:700}
+.pin.want .b{color:var(--gold);border:1px solid var(--gold)}
+.pin.done .b{color:var(--shu);border:1px solid var(--shu)}
+.clu{width:42px;height:42px;border-radius:50%;background:var(--ink);color:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;border:3px solid var(--paper);box-shadow:0 1px 4px rgba(0,0,0,.35);line-height:1}
+.clu b{font-size:15px}.clu small{font-size:9px;color:#ffb39f;margin-top:2px}
+.clu.has{border-color:var(--shu)}
+.me{width:18px;height:18px;border-radius:50%;background:#2a6fdb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(42,111,219,.25)}
+/* シート */
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:700;background:var(--card);border-radius:18px 18px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.2);max-height:78vh;overflow-y:auto;padding:10px 18px calc(env(safe-area-inset-bottom) + 20px);max-width:640px;margin:0 auto}
+.grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 8px}
+.close{position:absolute;right:10px;top:8px;width:40px;height:40px;border:0;background:transparent;font-size:24px;color:var(--sub)}
+.hd{display:flex;gap:12px;align-items:center;margin:4px 40px 10px 0}
+.hd h2{font:700 22px/1.2 "Zen Old Mincho",serif;margin:0}
+.hd p{margin:2px 0 0;color:var(--sub);font-size:13px}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.tag{font-size:12px;padding:4px 10px;border-radius:999px;background:#efe8da;color:var(--sub)}
+.tag.ok{background:#dcebe2;color:var(--ok)}
+.tag.car{background:#f6e3d8;color:#8a3b1f}
+.tag.warn{background:#fbefd5;color:#7a5617}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:0 0 14px}
+.seg button{border:0;background:transparent;padding:10px 4px;min-height:44px;font-size:14px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on[data-s=none]{background:#efe8da}
+.seg button.on[data-s=want]{background:#fbefd5;color:#7a5617;font-weight:700}
+.seg button.on[data-s=done]{background:var(--shu);color:#fff;font-weight:700}
+dl{display:grid;grid-template-columns:7em 1fr;gap:6px 10px;margin:0 0 14px;font-size:14px}
+dt{color:var(--sub)}dd{margin:0}
+label.f{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+input.in,select.in,textarea.in{width:100%;font:16px/1.4 inherit;font-family:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+textarea.in{min-height:80px;resize:vertical}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stars{display:flex;gap:4px}
+.stars button{border:0;background:transparent;font-size:26px;line-height:1;width:40px;height:40px;color:#d9cfbd}
+.stars button.on{color:var(--gold)}
+.photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 14px}
+.photos .ph{aspect-ratio:1;border-radius:8px;overflow:hidden;position:relative;background:#efe8da}
+.photos img{width:100%;height:100%;object-fit:cover;display:block}
+.photos .del{position:absolute;right:4px;top:4px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:15px}
+.photos .add{aspect-ratio:1;border:1.5px dashed var(--line);border-radius:8px;background:transparent;color:var(--sub);font-size:13px}
+.btn{border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:10px;padding:11px 16px;min-height:44px;font-size:15px}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.sec{font:700 15px/1.3 "Zen Old Mincho",serif;margin:18px 0 6px;padding-top:12px;border-top:1px solid var(--line)}
+.note{font-size:12px;color:var(--sub);margin:4px 0}
+.list{list-style:none;margin:0;padding:0}
+.list li{border-bottom:1px solid var(--line)}
+.list button{width:100%;text-align:left;border:0;background:transparent;padding:10px 2px;display:flex;gap:10px;align-items:center;min-height:52px}
+.list .nm{font-weight:700}
+.list .mt{font-size:12px;color:var(--sub)}
+.list .dist{margin-left:auto;font-size:13px;color:var(--sub);white-space:nowrap}
+.mini{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid var(--gray)}
+.mini.want{border-color:var(--gold);background:#fbefd5}
+.mini.done{border-color:var(--shu);background:var(--shu)}
+.stat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0 4px}
+.stat div{background:#f3ecdf;border-radius:10px;padding:10px;text-align:center}
+.stat b{display:block;font:700 22px/1.2 "Zen Old Mincho",serif;color:var(--shu)}
+.stat span{font-size:12px;color:var(--sub)}
+@media (prefers-reduced-motion:no-preference){.sheet{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.4}to{transform:none;opacity:1}}}
