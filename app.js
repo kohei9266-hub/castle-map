@@ -4,11 +4,15 @@ const WALK_OK = 15; // 徒歩何分までなら電車で行くか
 const ICON = {
   castle: '<svg viewBox="0 0 24 24"><path d="M4 20h16M6 20v-6h12v6M8 14V9h8v5M10 9V5h4v4M5 14l1-2h12l1 2"/></svg>',
   museum: '<svg viewBox="0 0 24 24"><path d="M3 9l9-5 9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>',
-  site: '<svg viewBox="0 0 24 24"><path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/></svg>'
+  site: '<svg viewBox="0 0 24 24"><path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/></svg>',
+  shuku: '<svg viewBox="0 0 24 24"><path d="M3 11l9-6 9 6M5 10v10h14V10M10 20v-5h4v5M8 13h1M15 13h1"/></svg>'
 };
-const TYPE_LABEL = {castle: '城', museum: '資料館', site: '史跡'};
+const TYPE_LABEL = {castle: '城', museum: '資料館', site: '史跡', shuku: '宿場'};
 const STATUS_LABEL = {none: '未訪問', want: '行きたい', done: '訪問済み'};
-const PREFS = {'北海道': ['北海道'], '関東': ['茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県'], '中部': ['山梨県','静岡県','愛知県','岐阜県'], '北信越': ['新潟県','富山県','石川県','福井県','長野県']};
+const PREFS = {'北海道': ['北海道'], '関東': ['茨城県','栃木県','群馬県','埼玉県','千葉県','東京都','神奈川県'], '中部': ['山梨県','静岡県','愛知県','岐阜県'], '北信越': ['新潟県','富山県','石川県','福井県','長野県'], '近畿': ['三重県','滋賀県','京都府']};
+const TK = window.TOKAIDO || [], KZ = window.KIRIEZU || [];
+const BUNGEN = 'https://jpsearch.go.jp/item/cobas-118468';
+const shukuLabel = i => i === 0 ? '東海道の起点' : i === TK.length - 1 ? '東海道の終点' : `東海道 ${i}番目の宿`;
 const regionOf = p => Object.keys(PREFS).find(r => PREFS[r].includes(p)) || 'その他';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -45,20 +49,21 @@ const photosOf = id => tx('photo', 'readonly', st => st.index('spot').getAll(id)
 // ===== 状態 =====
 const recs = new Map();
 let custom = [];
-const filt = {region: 'all', status: null, train: false};
+const filt = {region: 'all', status: null, train: false, types: {castle: true, museum: true, site: true, shuku: true}};
 let me = null, meMarker = null, addMode = false, urls = [];
+const shukuSpots = TK.map((t, i) => ({id: 'k_' + t.k, type: 'shuku', name: t.n, pref: t.p, region: regionOf(t.p), series: shukuLabel(i), lat: t.lat, lng: t.lng, wiki: t.wiki, idx: i, approx: t.approx}));
 
 function spots() {
-  return [...window.SPOTS.map(s => ({type: 'castle', ...s})), ...custom].map(s => {
+  return [...window.SPOTS.map(s => ({type: 'castle', ...s})), ...shukuSpots, ...custom].map(s => {
     const r = recs.get(s.id) || {};
     return {...s,
       station: r.station ?? s.station, walk: r.walk !== undefined ? r.walk : s.walk,
       parking: r.parking ?? s.parking ?? '未確認', verified: !!r.verified,
-      status: r.status || 'none', rec: r};
+      status: r.status || (r.stamp ? 'done' : 'none'), rec: r};
   });
 }
 const trainOK = s => s.walk !== null && s.walk !== undefined && s.walk !== '' && Number(s.walk) <= WALK_OK;
-const visible = s => (filt.region === 'all' || s.region === filt.region) && (!filt.status || s.status === filt.status) && (!filt.train || trainOK(s));
+const visible = s => filt.types[s.type] !== false && (filt.region === 'all' || s.region === filt.region) && (!filt.status || s.status === filt.status) && (!filt.train || (s.type !== 'shuku' && trainOK(s)));
 function km(a, b) {
   const R = 6371, t = x => x * Math.PI / 180;
   const dLa = t(b.lat - a.lat), dLo = t(b.lng - a.lng);
@@ -82,8 +87,17 @@ const layer = (L.markerClusterGroup ? L.markerClusterGroup({
     return L.divIcon({className: '', html: `<div class="clu${done ? ' has' : ''}"><b>${ms.length}</b>${done ? `<small>${done}済</small>` : ''}</div>`, iconSize: [42, 42], iconAnchor: [21, 21]});
   }
 }) : L.layerGroup()).addTo(map);
+const route = L.layerGroup().addTo(map);
 setTimeout(() => map.invalidateSize(), 200);
 let fitted = false;
+function drawRoute() {
+  route.clearLayers();
+  if (!filt.types.shuku || TK.length < 2) return;
+  for (let i = 0; i < TK.length - 1; i++) {
+    const w = recs.get('kw_' + i);
+    L.polyline([[TK[i].lat, TK[i].lng], [TK[i+1].lat, TK[i+1].lng]], w && w.walked ? {color: '#c8361b', weight: 5, opacity: .9} : {color: '#6b6359', weight: 3, opacity: .55, dashArray: '6 6'}).addTo(route);
+  }
+}
 
 function pinHtml(s) {
   const b = s.status === 'done' ? '<span class="b">✓</span>' : s.status === 'want' ? '<span class="b">★</span>' : '';
@@ -94,13 +108,44 @@ function draw() {
   const all = spots();
   all.filter(visible).forEach(s => {
     const m = L.marker([s.lat, s.lng], {icon: L.divIcon({className: '', html: pinHtml(s), iconSize: [34, 34], iconAnchor: [17, 17]}), title: s.name, keyboard: true, st: s.status});
-    m.on('click', () => openDetail(s.id));
+    m.on('click', () => openPeek(s.id));
     layer.addLayer(m);
   });
-  if (!fitted && all.length) { fitted = true; map.fitBounds(L.latLngBounds(all.map(s => [s.lat, s.lng])), {padding: [20, 20]}); }
-  const base = all.filter(s => filt.region === 'all' || s.region === filt.region);
-  const done = base.filter(s => s.status === 'done').length;
-  $('#prog').innerHTML = `${filt.region === 'all' ? '全エリア' : esc(filt.region)} 訪問 <b>${done}</b> / ${base.length}`;
+  drawRoute();
+  if (!fitted && all.length) { fitted = true; map.fitBounds(L.latLngBounds(window.SPOTS.map(s => [s.lat, s.lng])), {padding: [20, 20]}); }
+  const inR = all.filter(s => filt.region === 'all' || s.region === filt.region);
+  const cnt = t => { const a = inR.filter(s => t.includes(s.type)); return `<b>${a.filter(s => s.status === 'done').length}</b>/${a.length}`; };
+  const parts = [['城', ['castle']], ['資料館・史跡', ['museum', 'site']], ['宿場', ['shuku']]].filter(([, t]) => inR.some(s => t.includes(s.type)));
+  $('#prog').innerHTML = parts.map(([l, t]) => `${l} ${cnt(t)}`).join('<span class="dot">・</span>');
+  const n = Object.values(filt.types).filter(v => !v).length + (filt.status ? 1 : 0) + (filt.train ? 1 : 0);
+  $('#filterTxt').textContent = n ? `絞り込み ${n}` : '絞り込み';
+  $('#btnFilter').classList.toggle('on', n > 0);
+}
+// ===== 小さなカード（マークを押したとき） =====
+const peek = $('#peek');
+function closePeek() { peek.hidden = true; document.body.classList.remove('peeking'); }
+function openPeek(id) {
+  const s = spots().find(x => x.id === id); if (!s) return;
+  cur = id; closeSheet();
+  const sub = s.type === 'shuku' ? s.series : `${s.pref} ・ ${TYPE_LABEL[s.type] || '城'}${s.type === 'shuku' ? '' : (trainOK(s) ? ' ・ 電車でOK' : ' ・ 車がおすすめ')}`;
+  const dist = me ? ` ・ 約${km(me, s).toFixed(1)}km` : '';
+  peek.innerHTML = `<button class="pk-main" id="pkOpen">${pinHtml(s)}<span class="pk-txt"><b>${esc(s.name)}</b><small>${esc(sub)}${dist}</small>${s.desc ? `<em>${esc(s.desc)}</em>` : ''}</span></button>
+  <div class="pk-act"><button data-ps="want" class="${s.status === 'want' ? 'on' : ''}">★ 行きたい</button><button data-ps="done" class="${s.status === 'done' ? 'on' : ''}">✓ 訪問済み</button><button id="pkMore">詳しく見る</button></div>`;
+  peek.hidden = false; document.body.classList.add('peeking');
+  $('#pkOpen').onclick = $('#pkMore').onclick = () => { closePeek(); openDetail(id); };
+  peek.querySelectorAll('[data-ps]').forEach(b => b.onclick = async () => { const st = s.status === b.dataset.ps ? 'none' : b.dataset.ps; await saveRec({status: st, date: st === 'done' && !s.rec.date ? today() : (s.rec.date || '')}); openPeek(id); });
+}
+function openFilter() {
+  const chip = (attr, v, on, label) => `<button class="fchip ${on ? 'on' : ''}" ${attr}="${v}">${label}</button>`;
+  openSheet(`<div class="hd"><h2>絞り込み</h2></div>
+  <div class="fsec">種類</div><div class="fchips">${Object.keys(TYPE_LABEL).map(t => chip('data-ft', t, filt.types[t], TYPE_LABEL[t])).join('')}</div>
+  <div class="fsec">状態</div><div class="fchips">${['want','done','none'].map(k => chip('data-fs', k, filt.status === k, STATUS_LABEL[k])).join('')}</div>
+  <div class="fsec">行き方</div><div class="fchips">${chip('data-fr', '1', filt.train, '電車で行ける（駅から徒歩' + WALK_OK + '分以内）')}</div>
+  <div class="btns"><button class="btn ghost" id="fReset">すべて表示に戻す</button></div>`);
+  body.querySelectorAll('[data-ft]').forEach(b => b.onclick = () => { filt.types[b.dataset.ft] = !filt.types[b.dataset.ft]; draw(); openFilter(); });
+  body.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { filt.status = filt.status === b.dataset.fs ? null : b.dataset.fs; draw(); openFilter(); });
+  body.querySelector('[data-fr]').onclick = () => { filt.train = !filt.train; draw(); openFilter(); };
+  $('#fReset').onclick = () => { Object.keys(filt.types).forEach(k => filt.types[k] = true); filt.status = null; filt.train = false; draw(); openFilter(); };
 }
 
 // ===== フィルター =====
@@ -108,10 +153,9 @@ $('#chips').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const f = b.dataset.f, v = b.dataset.v;
   if (f === 'region') { filt.region = v; document.querySelectorAll('[data-f=region]').forEach(x => x.classList.toggle('on', x === b)); }
-  if (f === 'status') { filt.status = filt.status === v ? null : v; document.querySelectorAll('[data-f=status]').forEach(x => x.classList.toggle('on', filt.status === x.dataset.v)); }
-  if (f === 'train') { filt.train = !filt.train; b.classList.toggle('on', filt.train); }
   draw();
 });
+$('#btnFilter').onclick = () => openFilter();
 
 // ===== シート =====
 const sheet = $('#sheet'), body = $('#sheetBody');
@@ -119,7 +163,7 @@ function freeUrls() { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; }
 function openSheet(html) { body.innerHTML = html; sheet.hidden = false; sheet.scrollTop = 0; }
 function closeSheet() { sheet.hidden = true; }
 $('#sheetClose').onclick = closeSheet;
-map.on('click', e => { if (addMode) startAdd(e.latlng); else closeSheet(); });
+map.on('click', e => { if (addMode) startAdd(e.latlng); else { closeSheet(); closePeek(); } });
 function hint(t) { const h = $('#hint'); if (t) { h.textContent = t; h.hidden = false; } else h.hidden = true; }
 
 function accessTags(s) {
@@ -132,7 +176,7 @@ function accessTags(s) {
 let cur = null;
 async function openDetail(id) {
   const s = spots().find(x => x.id === id); if (!s) return; cur = id;
-  const r = s.rec, ph = await photosOf(id);
+  const r = s.rec, ph = await photosOf(id), isShuku = s.type === 'shuku';
   freeUrls();
   const walkTxt = (s.walk === null || s.walk === undefined || s.walk === '') ? '駅から遠い（車・バス向き）' : `徒歩 約${Number(s.walk)}分`;
   const photoHtml = ph.map(p => { const u = URL.createObjectURL(p.blob); urls.push(u); return `<div class="ph"><img src="${u}" alt="${esc(s.name)}の写真"><button class="del" data-pid="${esc(p.pid)}" aria-label="写真を削除">×</button></div>`; }).join('');
@@ -141,10 +185,11 @@ async function openDetail(id) {
     <div class="hd">${pinHtml(s)}<div><h2>${esc(s.name)}</h2><p>${esc(s.pref)} ・ ${esc(TYPE_LABEL[s.type] || '城')}${s.series ? ' ・ ' + esc(s.series) : ''}</p></div></div>
     ${hero}<div class="wiki" id="wiki" hidden></div>
     ${s.desc ? `<p class="desc">${esc(s.desc)}</p><p class="note">概要は目安です。</p>` : ''}
-    <div class="tags">${accessTags(s)}</div>
+    ${isShuku ? '' : `<div class="tags">${accessTags(s)}</div>`}
     <div class="seg" id="seg">${['none','want','done'].map(k => `<button data-s="${k}" class="${s.status === k ? 'on' : ''}">${STATUS_LABEL[k]}</button>`).join('')}</div>
-    <dl><dt>最寄駅</dt><dd>${esc(s.station || '未登録')}</dd><dt>駅から</dt><dd>${esc(walkTxt)}</dd><dt>駐車場</dt><dd>${esc(s.parking)}</dd>
-    ${me ? `<dt>現在地から</dt><dd>約${km(me, s).toFixed(1)}km（直線）</dd>` : ''}</dl>
+    ${isShuku ? `<div class="sec">歩いた区間</div>${segHtml(s.idx - 1)}${segHtml(s.idx)}<p class="note">江戸時代の様子は「東海道分間延絵図」（1800年ごろ、国立文化財機構）で見られます。</p><div class="btns"><a class="btn ghost" href="${BUNGEN}" target="_blank" rel="noopener">分間延絵図を開く</a></div>${me ? `<p class="note">現在地から約${km(me, s).toFixed(1)}km（直線）</p>` : ''}` :
+    `<dl><dt>最寄駅</dt><dd>${esc(s.station || '未登録')}</dd><dt>駅から</dt><dd>${esc(walkTxt)}</dd><dt>駐車場</dt><dd>${esc(s.parking)}</dd>
+    ${me ? `<dt>現在地から</dt><dd>約${km(me, s).toFixed(1)}km（直線）</dd>` : ''}</dl>`}
     <div class="sec">訪問の記録</div>
     <div class="row2"><div><label class="f" for="vDate">訪問日</label><input class="in" type="date" id="vDate" value="${esc(r.date || '')}"></div>
     <div><label class="f">評価</label><div class="stars" id="stars">${[1,2,3,4,5].map(n => `<button data-n="${n}" class="${(r.rating||0) >= n ? 'on' : ''}" aria-label="${n}つ星">★</button>`).join('')}</div></div></div>
@@ -152,7 +197,7 @@ async function openDetail(id) {
     <label class="f" for="vMemo">感想・メモ</label><textarea class="in" id="vMemo" placeholder="天守からの眺めが良かった。次は桜の季節に。">${esc(r.memo || '')}</textarea>
     <label class="f">写真</label><div class="photos">${photoHtml}<button class="add" id="addPhoto">＋ 写真を追加</button></div>
     <div class="btns"><button class="btn" id="saveRec">記録を保存</button><button class="btn ghost" id="mapsLink">地図アプリで開く</button></div>
-    <details class="sec" id="editAcc"><summary>アクセス情報を確認・修正する</summary>
+    <details class="sec" id="editAcc" ${isShuku ? 'hidden' : ''}><summary>アクセス情報を確認・修正する</summary>
       <label class="f" for="aSt">最寄駅</label><input class="in" id="aSt" value="${esc(s.station || '')}">
       <div class="row2"><div><label class="f" for="aWalk">徒歩（分）空欄＝遠い</label><input class="in" id="aWalk" type="number" inputmode="numeric" min="0" value="${s.walk ?? ''}"></div>
       <div><label class="f" for="aPark">駐車場</label><select class="in" id="aPark">${['未確認','あり（無料）','あり（有料）','近くにあり','なし'].map(o => `<option ${o === s.parking ? 'selected' : ''}>${o}</option>`).join('')}</select></div></div>
@@ -169,7 +214,13 @@ async function openDetail(id) {
   body.querySelectorAll('.del').forEach(b => b.onclick = async () => { if (confirm('この写真を削除しますか？')) { await del('photo', b.dataset.pid); openDetail(id); } });
   $('#mapsLink').onclick = () => window.open(`https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`, '_blank', 'noopener');
   $('#saveAcc').onclick = async () => { const w = $('#aWalk').value.trim(); await saveRec({station: $('#aSt').value.trim(), walk: w === '' ? null : Number(w), parking: $('#aPark').value, verified: $('#aVer').checked}); openDetail(id); hintFlash('アクセス情報を保存しました'); };
+  body.querySelectorAll('[data-seg]').forEach(c => c.onchange = async () => { const k = 'kw_' + c.dataset.seg, w = {...(recs.get(k) || {}), id: k, walked: c.checked, date: c.checked ? today() : '', updated: Date.now()}; recs.set(k, w); await put('rec', w); draw(); openDetail(id); });
   const ds = $('#delSpot'); if (ds) ds.onclick = async () => { if (!confirm('このスポットと記録を削除しますか？')) return; await del('custom', id); await del('rec', id); custom = custom.filter(c => c.id !== id); recs.delete(id); closeSheet(); draw(); };
+}
+function segHtml(i) {
+  if (i < 0 || i >= TK.length - 1) return '';
+  const w = recs.get('kw_' + i) || {};
+  return `<label class="f seg1"><input type="checkbox" data-seg="${i}" ${w.walked ? 'checked' : ''}> ${esc(TK[i].n)} → ${esc(TK[i+1].n)} を歩いた${w.date ? `（${esc(w.date)}）` : ''}</label>`;
 }
 const wikiCache = new Map();
 async function loadWiki(s, hasOwn) {
@@ -187,7 +238,8 @@ async function loadWiki(s, hasOwn) {
     const link = j.content_urls && j.content_urls.mobile ? j.content_urls.mobile.page : '';
     const src = j.thumbnail ? j.thumbnail.source.replace(/\/\d+px-/, '/640px-') : '';
     const img = !hasOwn && src ? `<img src="${esc(src)}" alt="${esc(s.name)}（Wikipediaの写真）" onerror="this.remove()">` : '';
-    el.innerHTML = img + `<p class="note">${img ? '写真・' : ''}出典：Wikipedia${link ? ` ・ <a href="${esc(link)}" target="_blank" rel="noopener">記事を見る</a>` : ''}</p>`;
+    const ex = !s.desc && j.extract ? `<p class="desc">${esc(j.extract.split('。').slice(0, 2).join('。'))}。</p>` : '';
+    el.innerHTML = img + ex + `<p class="note">${img ? '写真・' : ''}出典：Wikipedia${link ? ` ・ <a href="${esc(link)}" target="_blank" rel="noopener">記事を見る</a>` : ''}</p>`;
     el.hidden = false;
   } catch (err) { /* 圏外などでは表示しない */ }
 }
@@ -298,6 +350,49 @@ $('#importInput').addEventListener('change', async e => {
     draw(); closeSheet(); hintFlash('バックアップを読み込みました');
   } catch (err) { hintFlash('このファイルは読み込めませんでした'); }
 });
+
+// ===== 古地図（重ねる地図） =====
+let old = null, oldMode = 'none', oldNote = '';
+const opa = () => $('#opa').value / 100;
+$('#sheetSel').innerHTML = KZ.map((s, i) => `<option value="${i}">${esc(s[1])}（${s[2]}年）</option>`).join('');
+function setOld(m) {
+  oldMode = m;
+  document.querySelectorAll('[data-old]').forEach(b => b.classList.toggle('on', b.dataset.old === m));
+  if (old) { old.remove(); old = null; }
+  $('#edoOnly').hidden = m !== 'edo';
+  $('#hires').hidden = m !== 'edo';
+  $('#btnLayer').classList.toggle('on', m !== 'none');
+  $('#ovlBody').hidden = m === 'none';
+  if (m === 'edo') showSheet(true);
+  if (m === 'meiji') {
+    old = L.tileLayer('https://ktgis.net/kjmapw/kjtilemap/tokyo50/2man/{z}/{x}/{y}.png', {tms: true, opacity: opa(), minZoom: 8, maxNativeZoom: 16, maxZoom: 18, attribution: '今昔マップ on the web（(C)谷 謙二）'}).addTo(map);
+    oldNote = '明治後期（1896〜1909年）の地形図。この地図は、時系列地形図閲覧サイト「今昔マップ on the web」（(C)谷 謙二）により作成したものです。';
+    if (map.getZoom() < 11) map.setView([35.45, 139.6], 11);
+  }
+}
+function showSheet(fit) {
+  if (old) old.remove();
+  const s = KZ[+$('#sheetSel').value];
+  old = L.tileLayer(`https://mapwarper.h-gis.jp/maps/tile/${s[3]}/{z}/{x}/{y}.png`, {opacity: opa(), maxZoom: 19, attribution: '国立国会図書館『江戸切絵図』・CODH・日本版Map Warper'}).addTo(map);
+  $('#hires').href = `https://dl.ndl.go.jp/pid/${s[8]}`;
+  oldNote = '国立国会図書館『江戸切絵図』（尾張屋版）。位置合わせ：CODH 江戸マップ・日本版Map Warper。ゆがみがあるため位置はおおよそです。';
+  if (fit) map.fitBounds([[s[4], s[5]], [s[6], s[7]]]);
+}
+$('#btnLayer').onclick = () => { const o = $('#ovl'); o.hidden = !o.hidden; };
+$('#ovl').addEventListener('click', e => { const b = e.target.closest('[data-old]'); if (b) setOld(b.dataset.old); });
+$('#sheetSel').onchange = () => showSheet(true);
+$('#opa').oninput = () => { $('#opaV').textContent = $('#opa').value + '%'; if (old) old.setOpacity(opa()); };
+$('#btnOvlClose').onclick = () => { $('#ovl').hidden = true; };
+$('#btnLegend').onclick = () => openSheet((oldMode === 'meiji' ? `<div class="hd"><h2>明治の地図の見方</h2></div>
+  <p class="desc">明治後期の地形図です。田・畑・桑畑・茶畑・林などの土地の使い方や、神社・寺・学校などが地図記号で描かれています。記号の形は今の地図と違うものがあり、時期によっても変わります。</p>
+  <p class="note">記号の一覧は国立国会図書館の案内（地形図の図式の変遷）で調べられます。</p>
+  <div class="btns"><a class="btn ghost" href="https://ndlsearch.ndl.go.jp/rnavi/maps/post_626" target="_blank" rel="noopener">地図記号の調べ方（国立国会図書館）</a></div>` :
+  `<div class="hd"><h2>江戸切絵図の見方</h2></div>
+  <dl><dt>白</dt><dd>大名屋敷などの武家地・御用地</dd><dt>赤</dt><dd>寺・神社</dd><dt>灰色</dt><dd>町人の住む町（町屋）</dd><dt>黄</dt><dd>道</dd><dt>青</dt><dd>海・川・池・堀</dd><dt>緑</dt><dd>山林・土手・馬場・田畑</dd></dl>
+  <p class="note">色の意味は資料で確認済みです。</p>
+  <div class="sec">屋敷の記号（目安）</div>
+  <dl><dt>家紋</dt><dd>大名の上屋敷（当主が住む屋敷）</dd><dt>■</dt><dd>中屋敷</dd><dt>●</dt><dd>下屋敷（別邸など）</dd><dt>名前の向き</dt><dd>門のある側を頭にして書かれている</dd></dl>
+  <p class="note">屋敷の記号は一般的な読み方で、資料では確認できていません。実物の凡例は「高精細で見る」から確かめられます。</p>`) + `<div class="sec">出典</div><p class="note">${esc(oldNote)}</p>`);
 
 // ===== 起動 =====
 (async () => {

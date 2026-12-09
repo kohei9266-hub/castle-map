@@ -2,58 +2,11 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>街道・古地図</title>
-<meta name="theme-color" content="#1d1b19">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Zen+Old+Mincho:wght@700&display=swap">
-<link rel="stylesheet" href="style.css?v=3">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>城めぐり帳</title>
+<meta http-equiv="refresh" content="0; url=./">
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <h1>街道・古地図</h1>
-    <a class="modelink" href="./">城めぐりへ</a>
-  </div>
-  <div class="prog" id="prog"></div>
-  <div class="chips" id="chips">
-    <button data-o="none" class="on">古地図なし</button>
-    <button data-o="edo">江戸切絵図</button>
-    <button data-o="meiji">明治の首都圏</button>
-    <span class="sep"></span>
-    <button id="tgShuku" class="on">東海道の宿場</button>
-  </div>
-</header>
-
-<div id="map" aria-label="地図"></div>
-
-<div class="ovl" id="ovl" hidden>
-  <label class="f" for="sheet" id="sheetLbl">切絵図を選ぶ</label>
-  <select class="in" id="sheet"></select>
-  <label class="f" for="opa">古地図の濃さ <span id="opaV">70%</span></label>
-  <input type="range" id="opa" min="0" max="100" step="5" value="70">
-  <p class="note" id="ovlNote"></p>
-</div>
-
-<div class="fabs">
-  <button class="fab" id="btnLocate" aria-label="現在地と近くの宿場"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg></button>
-  <button class="fab" id="btnList" aria-label="宿場の一覧"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></button>
-</div>
-
-<div class="hint" id="hint" hidden></div>
-
-<section class="sheet" id="sheetBox" aria-live="polite" hidden>
-  <div class="grab"></div>
-  <button class="close" id="sheetClose" aria-label="閉じる">×</button>
-  <div id="sheetBody"></div>
-</section>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="kaido-data.js?v=1"></script>
-<script src="kaido.js?v=1"></script>
+<p>街道・古地図は「城めぐり帳」にまとめました。<a href="./">城めぐり帳を開く</a></p>
 </body>
 </html>
